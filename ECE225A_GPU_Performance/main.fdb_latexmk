@@ -1,0 +1,29 @@
+# Fdb version 4
+["xdvipdfmx"] 0 "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main.xdv" "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main.pdf" "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main" 0 -1
+  "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main.xdv" 0 -1 0 "xelatex"
+  (generated)
+  "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main.pdf"
+  (rewritten before read)
+["xelatex"] 1797110282.16607 "main.tex" "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main.xdv" "main" 1797110776.77277 2
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/generic/babel/babel.sty" 1765441417 146654 eaac99efd6386094bb8a3980e34ec87b ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/generic/iftex/iftex.sty" 1734114575 7984 7dbb9280f03c0a315425f1b4f35d43ee ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/generic/iftex/ifvtex.sty" 1734114575 1057 525c2192b5febbd8c1f662c9468335bb ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/base/article.cls" 1761900684 20144 b966087dda3b194755eb460d32e2ef75 ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/base/fontenc.sty" 1761900684 5275 6f9d359641b36842524cdb97716ab75f ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/base/size10.clo" 1761900684 8448 686612a86f0e04f41ea577f5ec7e83d8 ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/fontspec/fontspec-xetex.sty" 1759156201 164714 a0cc5579dc5aec4384653d8dd1b3832a ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/fontspec/fontspec.cfg" 1759156201 549 c4adac819276241fea8eb79c5ab7b99e ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/fontspec/fontspec.sty" 1759156201 3804 debc05110ffb506cef68ea4e72c7bcee ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/geometry/geometry.cfg" 1796386887 1084 88c7d5c3afbe90d246974c21e8b6e1f8 ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/geometry/geometry.sty" 1796386887 45432 a40f3ba386e8bbfa85a64306089b40a8 ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/graphics/keyval.sty" 1749322634 2671 d9941f4bf4750e9b0603c9a2ec54693b ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/l3backend/l3backend-xetex.def" 1761202581 32682 e8e9b6eadc6ea167c7d41a9120ebbad7 ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/l3kernel/expl3.sty" 1766575363 6558 68088934bcc75d84c96219da6528b8f9 ""
+  "C:/Users/Bryan/AppData/Local/Programs/MiKTeX/tex/latex/l3packages/xparse/xparse.sty" 1761203377 10176 c2fc1c663b3f3899ddac6e6ed3fb1d7e ""
+  "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main.aux" 1797053536.08439 8684 b5e71fb7c2dc6a98b1b234b51ce7cc53 "xelatex"
+  "main.tex" 1797110280.61935 47501 e0f58a05c2f032c6b3f362e348aa9e01 ""
+  (generated)
+  "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main.aux"
+  "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main.log"
+  "C:/Users/Bryan/OneDrive - UC San Diego/Documents/GitHub/GPU_Performance_Predictions/ECE225A_GPU_Performance/main.xdv"
+  (rewritten before read)

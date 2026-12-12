@@ -19,6 +19,6 @@ Create virtual env with `python -m venv .venv`, then `pip install -r requirement
 
 Other choices: the target is `log1p`-transformed, `int8_performance` and `multi_gpu` are dropped (always null), and a few ratio/product features are added (memory bandwidth, fp64/fp32, etc.). Missing values are left as NaN for XGBoost to route.
 
-**Results notebook.** `notebooks/results.ipynb` plots duplicate-spec structure, out-of-fold predicted vs actual, residuals, error breakdowns, the training curve, feature importance, the lookup-vs-model comparison, and the test prediction distributions. It re-runs the CV and fit itself (about a minute), so it does not depend on `train.py` having been run.
+**Results notebook.** `notebooks/results.ipynb` plots duplicate-spec structure, the tensor-core vs legacy comparison, out-of-fold predicted vs actual, residuals, error breakdowns, the training curve, feature importance, the lookup-vs-model comparison, and the test prediction distributions. It also fits a random forest (median-imputed, with the same spec-grouped folds, deduplication, features and lookup as the XGBoost model) and compares the two. It re-runs the CV and fits itself (under a minute), so it does not depend on `train.py` having been run.
 
 **CV results** (5-fold, validation specs unseen): RMSE 0.360, R² 0.996 per unique spec; RMSE 0.262, R² 0.998 weighted by row count. Hyperparameters were picked from a small search against this same CV, so treat these numbers as slightly optimistic.

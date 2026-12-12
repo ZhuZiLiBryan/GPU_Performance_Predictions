@@ -1,0 +1,497 @@
+\documentclass[10pt, a4paper, twocolumn]{article}
+\usepackage[a4paper, top=2.1cm, bottom=2.2cm, left=1.7cm, right=1.7cm, columnsep=0.6cm]{geometry}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[english]{babel}
+  \usepackage{times}
+\else
+  \usepackage{fontspec}
+  \usepackage[english, bidi=basic, provide=*]{babel}
+  \babelprovide[import, onchar=ids fonts]{english}
+  \babelfont{rm}{Noto Serif}
+  \babelfont{sf}{Noto Sans}
+\fi
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning, shapes.geometric, arrows.meta}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    urlcolor=black
+}
+
+\emergencystretch=2em
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[C]{\small\thepage}
+
+\fancypagestyle{firstpage}{
+    \fancyhf{}
+    \renewcommand{\headrulewidth}{0pt}
+    \fancyfoot[L]{\footnotesize Final Project Report}
+    \fancyfoot[C]{\small\thepage}
+}
+
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0.22em}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+
+% This report has many large figures; relax LaTeX's default float limits
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{3}
+\setcounter{totalnumber}{6}
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.7}
+\renewcommand{\dblfloatpagefraction}{0.7}
+
+\begin{document}
+
+% Clean full-width title banner
+\twocolumn[
+\begin{minipage}{\textwidth}
+    \centering
+    \vspace{0.1em}
+    {\Large\bfseries PREDICTING GPU PERFORMANCE INDEX (GPI) VIA DUPLICATE-AWARE TREE ENSEMBLES\par}
+    \vspace{0.4em}
+    {\large Team Member 1, Team Member 2, Team Member 3\par}
+    \vspace{0.2em}
+    {\normalsize Department/University Affiliation \quad\textbar\quad Course Code \& Term}
+\end{minipage}
+\vspace{0.15em}
+]
+\thispagestyle{firstpage}
+
+\noindent\textbf{\textit{ABSTRACT}}\\[0.3em]
+\textbf{\textit{Evaluating GPU performance index (GPI) metrics across highly heterogeneous architectures is challenging due to complex interactions of physical hardware specifications. This paper presents a systematic machine learning pipeline that uses Extreme Gradient Boosting (XGBoost) and a Random Forest to predict GPI values from raw tabular specifications, and analyzes architectural stratification between legacy GPUs and those with modern Tensor Cores. Because the 10,000 training rows contain only 3,313 unique hardware specifications, random validation splits leak near-identical rows; we therefore use spec-grouped 5-fold cross-validation and a duplicate-aware hybrid regressor (SpecAwareModel) that answers seen specifications by exact lookup and unseen ones with a tree ensemble. On specifications never seen in training, XGBoost achieves an out-of-fold RMSE of 0.354 (MSE 0.125, $R^2 = 0.996$), or 0.251 when weighted by duplicate count, against 0.564 (MSE 0.318, $R^2 = 0.990$) for a Random Forest trained on identical folds and features.}}
+
+\vspace{0.8em}
+\noindent\textbf{1. INTRODUCTION}
+
+Predicting hardware performance via automated methods bridges the gap between synthetic benchmarking cycles and architectural layout designs. The GPU Performance Index (GPI) serves as an architecture-agnostic objective evaluation metric representing compute speed. Our goal is to predict GPI given structural hardware specifications such as memory configurations, arithmetic logic unit configurations, and core clock values. \\
+Historically, predicting processor and accelerator throughput has relied on cycle-accurate architectural simulators (such as GPGPU-Sim) or analytical roofline models [1, 2]. While cycle-accurate simulators offer high fidelity, they require proprietary microarchitectural schematics and take hours to simulate a single workload, making them impractical during early-stage silicon planning or consumer hardware benchmarking. Conversely, classical analytical roofline models estimate peak theoretical performance using fixed hardware bottlenecks---such as compute-to-memory bandwidth ratios---but often fail to capture real-world efficiency drops caused by cache contention, thermal limits, and architectural shifts across GPU generations [3]. Data-driven machine learning bridges this gap by learning empirical performance mappings directly from published hardware specifications without requiring proprietary RTL designs.
+
+Our execution pipeline focuses on:
+\begin{enumerate}\setlength{\itemsep}{3pt}\setlength{\parskip}{1pt}
+    \item Examining null distributions to distinguish structural hardware absences from sparse columns, dropping the two always-null columns, and stratifying by tensor-core configuration.
+    \item Profiling rank (Spearman) correlations and feature--target relationships across hardware metrics, and evaluating feature distributions (means and variances) across GPU classes.
+    \item Formulating a gradient-boosted tree estimator (XGBoost) tailored for tabular datasets with structural nulls, supported by physics-informed engineered features.
+    \item Quantifying the duplicate-spec structure of the data and crafting a duplicate-aware, spec-grouped validation scheme to prevent overestimation across partner boards.
+    \item Benchmarking a Random Forest (median-imputed) against XGBoost under the identical duplicate handling, features, target transform, folds and exact lookup, so that only the learner differs.
+\end{enumerate}
+
+\begin{figure}[t!]
+\vspace{2cm}
+\centering
+\begin{tikzpicture}[
+    scale=0.76, transform shape,
+    block/.style={rectangle, draw=black, fill=gray!10, rounded corners=2pt, align=center, font=\scriptsize\sffamily, minimum height=0.6cm},
+    core/.style={rectangle, draw=black, fill=blue!8, rounded corners=1pt, align=center, font=\tiny\sffamily, minimum width=1.35cm, minimum height=0.48cm},
+    mem/.style={rectangle, draw=black, fill=green!10, rounded corners=2pt, align=center, font=\scriptsize\sffamily, minimum width=6.2cm, minimum height=0.5cm},
+    arrow/.style={<->, >=Stealth, thick}
+]
+    % Outer Die Boundary
+    \draw[thick, dashed, rounded corners=4pt] (-3.3, -0.22) rectangle (3.3, 2.55);
+    \node[font=\scriptsize\bfseries\sffamily] at (0, 2.36) {GPU Silicon Die (Reference Microarchitecture)};
+
+    % Streaming Multiprocessors (SMs)
+    \draw[draw=black, fill=white, rounded corners=2pt] (-3.05, 0.70) rectangle (-0.15, 2.10);
+    \node[font=\tiny\bfseries\sffamily] at (-1.60, 1.95) {Streaming Multiprocessor (SM 0)};
+    \node[core] at (-2.30, 1.52) {FP32 / INT32\\CUDA Cores};
+    \node[core] at (-0.90, 1.52) {Tensor Cores\\(Matrix Units)};
+    \node[core, minimum width=2.75cm] at (-1.60, 0.94) {RT Core + L1 Cache / Shared Mem};
+
+    \draw[draw=black, fill=white, rounded corners=2pt] (0.15, 0.70) rectangle (3.05, 2.10);
+    \node[font=\tiny\bfseries\sffamily] at (1.60, 1.95) {Streaming Multiprocessor (SM $N$)};
+    \node[core] at (0.90, 1.52) {FP32 / INT32\\CUDA Cores};
+    \node[core] at (2.30, 1.52) {Tensor Cores\\(Matrix Units)};
+    \node[core, minimum width=2.75cm] at (1.60, 0.94) {RT Core + L1 Cache / Shared Mem};
+
+    % L2 Cache & Memory Controllers
+    \node[block, minimum width=6.1cm] (l2) at (0, 0.14) {\textbf{Shared L2 Cache \& Memory Controllers} (Bus Width: 64--512+ bits)};
+
+   % High-Speed Bus Arrows (offset label cleanly to the right of the arrow)
+    \draw[arrow] (-1.2, -0.16) -- (-1.2, -0.62);
+    \node[right, font=\tiny\sffamily] at (-1.05, -0.39) {$\text{BW} = \text{Mem Clock} \times \text{Bus Width}$};
+\end{tikzpicture}
+\caption{Schematic overview of GPU microarchitecture components mapped to tabular predictor variables (\texttt{sm\_count}, \texttt{cores}, \texttt{tensor\_cores}, \texttt{rt\_cores}, \texttt{bus\_width}, and \texttt{ram}).}
+\label{fig:arch}
+\end{figure}
+
+\vspace{0.5em}
+\noindent\textbf{2. DATASET LINEAGE \& ARCHITECTURAL EVOLUTION}
+
+The labeled dataset comprises 10,000 commercial and enterprise GPU records (3,313 distinct hardware specifications, Section~6) spanning over a decade of discrete silicon releases across major vendors---primarily NVIDIA (legacy Fermi, Kepler, Maxwell, and Pascal architectures versus modern Tensor-equipped Volta, Turing, Ampere, and Ada Lovelace dies) alongside AMD (GCN, RDNA, and CDNA) and Intel (Xe) accelerators. A further 2,709 unlabeled records form the held-out test set. Each record carries up to 15 specification fields plus the target \texttt{gpi\_value}.
+
+\noindent\textit{Drivers of Microarchitectural Change:} Historically, GPU scaling relied on shrinking process nodes to pack more homogeneous scalar FP32 shading cores onto a die. However, as Dennard scaling slowed and workloads shifted toward deep neural network training/inference and real-time ray tracing, pure FP32 scaling hit power and memory-bandwidth walls. Silicon architects responded with three structural shifts reflected directly in our dataset:
+\begin{enumerate}\setlength{\itemsep}{2pt}\setlength{\parskip}{1pt}
+    \item \textbf{Dedicated Matrix \& Ray-Tracing Units:} Beginning with NVIDIA Volta/Turing (2017--2018), dies integrated specialized Tensor Cores and RT Cores alongside standard CUDA cores, trading raw clock growth for massive low-precision (\texttt{fp16}) matrix throughput.
+    \item \textbf{Higher SM Core Compaction:} Modern SMs doubled FP32 datapaths per partition (increasing our engineered $C_{SM}$ density from 81.23 to 113.51 cores/SM), boosting parallel arithmetic per watt.
+    \item \textbf{Bandwidth-Centric Memory Subsystems:} Rather than arbitrarily inflating VRAM capacity on consumer boards, architectures widened memory buses and adopted high-speed GDDR6/HBM2e clocks (+16.1\% average bandwidth) to prevent feeding stalls.
+\end{enumerate}
+
+\noindent\textit{Connection to Model Predictions:} These historical shifts explain why \texttt{gpi\_value} exhibits a sharp regime jump between legacy and Tensor generations, and why compute-throughput features dominate our final XGBoost regressor: \texttt{fp32\_performance} alone accounts for roughly \textbf{39\%} of total split gain, and together with \texttt{cores} and the engineered core--clock product it reaches roughly \textbf{75\%} (Section~9). Peak single-precision throughput acts as the primary signature separating modern heterogeneous AI/gaming silicon from legacy scalar pipelines.
+
+\begin{figure}[h!]
+\centering
+     \includegraphics[width=\columnwidth]{ampere_sm.png}
+     \caption{NVIDIA Ampere/Ada Streaming Multiprocessor (SM) block layout showing dedicated Tensor Cores, RT Cores, and doubled FP32 datapaths.}
+     \label{fig:ampere}
+ \end{figure}
+
+\vspace{0.6em}
+\noindent\textbf{3. METHODOLOGY \& MODELING RATIONALE}
+
+\noindent\textit{A. Evaluation Metrics}
+
+Regression estimators are supervised on predicting continuous GPI targets $y_i$ via modeled estimates $\hat{y}_i$. We report Root Mean Squared Error (the square root of the Mean Squared Error), Mean Absolute Error, and the coefficient of determination:
+\[
+    \text{MSE} = \frac{1}{n} \sum_{i=1}^{n} (y_i - \hat{y}_i)^2, \qquad \text{RMSE} = \sqrt{\text{MSE}}
+\]
+\[
+    \text{MAE} = \frac{1}{n} \sum_{i=1}^{n} |y_i - \hat{y}_i|, \qquad R^2 = 1 - \frac{\sum_i (y_i - \hat{y}_i)^2}{\sum_i (y_i - \bar{y})^2}
+\]
+RMSE penalizes large misses and is in GPI units; MAE reflects the typical error. Comparing the two later exposes how heavy-tailed the errors are.
+
+\noindent\textit{B. Decision-Tree and Ensemble Rationale}
+
+Gradient-boosted trees (XGBoost) are selected over linear or parametric models due to three physical properties of GPU tabular records:
+\begin{enumerate}\setlength{\itemsep}{3pt}\setlength{\parskip}{1pt}
+    \item \textbf{Native Handling of Structural Nulls:} Missing entries for dedicated hardware blocks (such as \texttt{rt\_cores} or \texttt{tensor\_cores} on older generations) reflect genuine architectural absences rather than sensor noise. Rather than introducing artificial bias through mean or zero imputation, gradient boosted trees automatically learn optimal default branch directions for missing values during split selection.
+    \item \textbf{Non-Linear Bottleneck Interactions:} Physical GPU throughput is governed by multiplicative hardware boundaries---for instance, peak memory bandwidth scales as $\text{Memory Clock} \times \text{Bus Width}$, while shader compute scales with core count and boost frequency. GPI itself is strongly convex in shader count and FP32 throughput (Fig.~\ref{fig:hexbin}). Recursive binary partitions isolate these regime thresholds naturally without manual polynomial expansion.
+    \item \textbf{Scale Invariance Across Hardware Units:} Raw specifications span orders of magnitude (Fig.~\ref{fig:dist}): shader counts run from tens to over $10^4$, FP32 throughput from $10^{-2}$ to $10^{2}$, and memory clocks exceed 1,500 MHz. Because decision trees split on localized rank-order thresholds, they remain completely invariant to monotonic feature scaling.
+\end{enumerate}
+As a second tree ensemble we use a Random Forest (300 trees, near-default settings). It shares the scale invariance and non-linearity, but has no native default branch for missing values, so its inputs are median-imputed inside each training fold. Section~8 compares the two under identical conditions.
+
+\vspace{0.6em}
+\noindent\textbf{4. EXPLORATORY DATA ANALYSIS \& PREPROCESSING}
+
+Initial missing-value inspection distinguished sparse columns from structural hardware absences. Four columns exceed a 99\% null rate: \texttt{int8\_performance} and \texttt{multi\_gpu} are 100\% null and are dropped, whereas \texttt{bf16\_performance} and \texttt{tf32\_performance} (99.94\% null, six populated rows) are retained as inputs. Most other nulls are structural: \texttt{tensor\_cores} (63.75\%) and \texttt{rt\_cores} (57.79\%) are absent on older generations, and \texttt{sm\_count} (39.97\%), \texttt{fp16\_performance} (32.75\%), \texttt{api\_cuda} (27.00\%) and the base/boost clocks (20.24\%) are missing on large shares of records. Core memory features (\texttt{bus\_width}, \texttt{ram}, and \texttt{memory\_clock}) are 100\% populated across all records. Missing values are left as NaN for XGBoost to route rather than imputed.
+
+The marginal distributions (Fig.~\ref{fig:dist}) show that the target is strongly right-skewed (median 4.80 versus mean 6.96, 75th percentile 9.44, maximum 42.44), so most GPUs sit at low GPI with a thin high-end tail. \texttt{cores}, \texttt{ram}, \texttt{bus\_width} and the floating-point throughput columns span several orders of magnitude and are plotted on log axes; \texttt{bus\_width} and \texttt{api\_cuda} take only a handful of discrete values; and \texttt{fp16\_performance} and \texttt{ram} are bimodal.
+
+\begin{figure*}[t!]
+    \centering
+    \includegraphics[width=0.74\textwidth]{eda_distributions.png}
+    \caption{Marginal distributions of the target and every numerical specification in the training data (non-null values only; log axes where marked). \texttt{gpi\_value} is right-skewed, and several columns are multi-modal or span orders of magnitude.}
+    \label{fig:dist}
+\end{figure*}
+
+Subsetting the dataset by $\texttt{tensor\_cores} > 0$ isolates modern AI/RT architectures from legacy designs (Table~\ref{tab:strat}).
+
+\begin{table}[h!]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Metric} & \textbf{Mean} & \textbf{Var.} & \textbf{Mean} & \textbf{Var.} \\
+\textbf{Feature} & \textbf{(Tensor)} & \textbf{(Tensor)} & \textbf{(Legacy)} & \textbf{(Legacy)} \\
+\hline
+Bus Width (Bits) & 265.24 & 142,528.31 & 261.63 & 170,551.73 \\
+RAM (as recorded) & 12.01 & 75.38 & 190.10 & 156,308.34 \\
+Mem. Clock (MHz) & 1660.63 & 94,471.31 & 1475.95 & 210,805.31 \\
+\textbf{GPI (Target)} & \textbf{12.24} & \textbf{40.79} & \textbf{3.95} & \textbf{14.81} \\
+\hline
+\end{tabular}
+\caption{Architectural Stratification Summary (With vs. Without Tensor Cores)}
+\label{tab:strat}
+\end{table}
+
+\noindent\textit{A. Physics-Informed Hardware Engineering}
+
+To prevent blind pattern matching, we engineered five physical throughput features from raw specifications (their contribution is evaluated in Section~9):
+\begin{itemize}\setlength{\itemsep}{2pt}\setlength{\parskip}{1pt}
+    \item \textbf{Memory Bandwidth ($BW$):} Proportional to $\text{Memory Clock} \times \text{Bus Width}$. In our stratification analysis we express it as $BW = (\text{Memory Clock} \times \text{Bus Width} \times 2) / (8 \times 1000)$; the model uses the unscaled product, which is equivalent for trees. Tensor-equipped platforms achieve an average of \textbf{103.66 GB/s} versus \textbf{89.31 GB/s} for legacy architectures---a \textbf{16.1\%} average throughput premium built into modern memory bus routes.
+    \item \textbf{Compute Core Density ($C_{SM}$):} Defined as $C_{SM} = \text{Cores} / \text{SM Count}$. Tensor architectures pack \textbf{113.51 cores/SM} compared to \textbf{81.23 cores/SM} in legacy designs, confirming that modern silicon prioritizes high-density parallel math execution over legacy scheduling complexity.
+    \item \textbf{Core--Clock Product:} $\text{Cores} \times \text{Boost Clock}$, a proxy for peak shader throughput.
+    \item \textbf{Precision-Rate Ratios:} $\texttt{fp64}/\texttt{fp32}$ and $\texttt{fp16}/\texttt{fp32}$ throughput, which signal how a die allocates silicon across numeric formats.
+\end{itemize}
+Whenever an input is missing the engineered feature stays NaN.
+
+\noindent\textit{B. Statistical Hypothesis Testing Across Regimes}
+
+To formally verify that legacy and tensor GPUs occupy distinct physical regimes, we conducted two hypothesis tests (summarized in Table~\ref{tab:tests}):
+\begin{enumerate}\setlength{\itemsep}{2pt}\setlength{\parskip}{1pt}
+    \item \textbf{Two-Tail F-Test for VRAM Variance Equality:} Testing $H_0: \sigma^2_{\text{Legacy}} = \sigma^2_{\text{Tensor}}$ against $H_1: \sigma^2_{\text{Legacy}} \neq \sigma^2_{\text{Tensor}}$ yields $F = 2073.55$ ($p < 10^{-300}$; an earlier value of $1.1 \times 10^{-16}$ was floating-point round-off in $1 - \text{cdf}$ rather than a true $p$-value). We reject $H_0$: the legacy \texttt{ram} column is far more dispersed because it contains a cluster of values near $10^3$ (Fig.~\ref{fig:dist}) that occurs on low-GPI records (GPI below about 6, Fig.~\ref{fig:hexbin}) and is probably capacity recorded in MB rather than GB, whereas Tensor cards standardize tightly around 8--24 GB to support modern ML workloads. Because the F-test assumes normality, which this skewed, bimodal column violates, we treat it as descriptive.
+    \item \textbf{Standardized Cohen's $d$ Effect Size:} Comparing mean GPI across groups ($12.24$ Tensor vs.\ $3.95$ Legacy, $\Delta\mu = 8.2984$) via $d = (\bar{X}_{\text{Tensor}} - \bar{X}_{\text{Legacy}}) / s_{\text{pooled}}$ yields \textbf{$d = 1.6858$}. Far exceeding the $0.80$ threshold for a large effect, this confirms an exceptionally dominant architectural impact on target performance. A Welch $t$-test on GPI gives $t = 71.2$ ($p < 10^{-300}$).
+\end{enumerate}
+Both tests count every training \emph{row}, so a specification sold as many boards is counted many times and the row-level $p$-values overstate significance. Repeating them on the 3,313 unique specifications (622 Tensor, 2,691 Legacy) leaves the conclusions unchanged and in fact widens the gap: mean GPI is 12.18 versus 3.39 ($\Delta\mu = 8.79$), Cohen's $d = 1.97$, Welch $t = 29.3$ ($p = 2.5 \times 10^{-123}$) and $F = 1342.5$ (Table~\ref{tab:tests}). Unique-spec means also separate the groups more sharply on bandwidth (141.4 vs.\ 83.9 GB/s) and cores per SM (112.9 vs.\ 57.8).
+
+\begin{table}[h!]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Statistic} & \textbf{Training rows} & \textbf{Unique specs} \\
+\hline
+$n$ (Tensor / Legacy) & 3,625 / 6,375 & 622 / 2,691 \\
+VRAM variance $F$ & 2073.6 ($p<10^{-300}$) & 1342.5 ($p<10^{-300}$) \\
+Welch $t$ on GPI & 71.2 ($p<10^{-300}$) & 29.3 ($p=2.5\times10^{-123}$) \\
+$\Delta\mu$ (GPI) & 8.30 & 8.79 \\
+Cohen's $d$ (GPI) & 1.686 & 1.972 \\
+\hline
+\end{tabular}
+\caption{Statistical Hypothesis Testing Results Across GPU Regimes (all tests reject $H_0$; large effect)}
+\label{tab:tests}
+\end{table}
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[scale=0.78, transform shape]
+    % Axes
+    \draw[->, thick] (-0.4, 0) -- (7.6, 0) node[right, font=\scriptsize\sffamily] {GPI Value};
+    \draw[->, thick] (0, 0) -- (0, 2.7) node[above, font=\scriptsize\sffamily] {Density};
+
+    % Legacy Gaussian Curve: mu = 3.95, sigma^2 = 14.81
+    \draw[thick, blue!75!black, fill=blue!15, fill opacity=0.45, domain=0.0:4.6, samples=80]
+        plot (\x, {2.35 * exp(-((\x - 1.58)^2) / (2 * 0.72^2))}) -- (4.6, 0) -- (0.0, 0) -- cycle;
+
+    % Tensor Gaussian Curve: mu = 12.24, sigma^2 = 40.79
+    \draw[thick, red!75!black, fill=red!15, fill opacity=0.40, domain=0.6:7.4, samples=80]
+        plot (\x, {1.42 * exp(-((\x - 4.35)^2) / (2 * 1.18^2))}) -- (7.4, 0) -- (0.6, 0) -- cycle;
+
+    % Mean Dashed Lines
+    \draw[dashed, blue!75!black, thick] (1.58, 0) -- (1.58, 2.35);
+    \draw[dashed, red!75!black, thick] (4.35, 0) -- (4.35, 1.42);
+
+    % Cohen's d Delta Arrow
+    \draw[<->, >=Stealth, thick] (1.58, 2.48) -- (4.35, 2.48) node[midway, above, font=\tiny\bfseries\sffamily] {$\Delta\mu = 8.30$ ($d = 1.69$)};
+
+    % Labels
+    \node[font=\tiny\sffamily, blue!80!black, align=center] at (1.55, -0.35) {Legacy ($\mu=3.95$)};
+    \node[font=\tiny\sffamily, red!80!black, align=center] at (4.45, -0.35) {Tensor ($\mu=12.24$)};
+\end{tikzpicture}
+\caption{Schematic Gaussian approximation of the GPI distributions of Legacy ($\sigma^2 = 14.81$) and Tensor-Core ($\sigma^2 = 40.79$) architectures, illustrating the large separation ($\Delta\mu = 8.30$, Cohen's $d = 1.69$). The empirical distribution is right-skewed (Fig.~\ref{fig:dist}), so the curves convey the group separation rather than the exact shape.}
+\label{fig:gauss}
+\end{figure}
+\vspace{0.5em}
+\noindent\textbf{5. CORRELATION PROFILING}
+
+Relationships across continuous specifications and the target \texttt{gpi\_value} are profiled via a pairwise Spearman (rank) correlation matrix (Fig.~\ref{fig:spearman}) and by plotting every feature against the target (Fig.~\ref{fig:hexbin}). We use rank correlation because the relationships are monotone but far from linear (Fig.~\ref{fig:hexbin}), and because extreme values would otherwise distort a Pearson estimate: \texttt{fp64\_performance} extends to roughly $10^6$ and has a Pearson coefficient of only $r = 0.02$ with GPI in our earlier analysis, yet a Spearman coefficient of $\rho = 0.82$. Each coefficient uses only the rows where both columns are present, so for sparse columns such as \texttt{tensor\_cores} and \texttt{rt\_cores} it describes the modern subset.
+
+\begin{figure*}[t!]
+    \centering
+    \includegraphics[width=0.74\textwidth]{eda_spearman_heatmap.png}
+    \caption{Spearman correlation matrix of the numerical features and the target, ordered by strength of association with \texttt{gpi\_value}. Physical compute structures show high positive rank correlation with target performance.}
+    \label{fig:spearman}
+\end{figure*}
+
+\noindent\textit{Decoding Floating-Point Surrogates:} Single-precision (\texttt{fp32\_performance}, $\rho = 0.97$) and half-precision (\texttt{fp16\_performance}, $\rho = 0.91$) throughput are, together with raw shader arrays (\texttt{cores}, $\rho = 0.95$; \texttt{sm\_count}, $\rho = 0.93$), the strongest correlates of GPI, followed by \texttt{rt\_cores} ($\rho = 0.85$), \texttt{api\_cuda} ($\rho = 0.84$) and \texttt{fp64\_performance} ($\rho = 0.82$). Physically, peak theoretical FP32 throughput reflects the product of parallel execution width (\texttt{cores}) and operating frequency (\texttt{boost\_clock}, $\rho = 0.73$; \texttt{base\_clock}, $\rho = 0.62$), serving as a composite physical bottleneck indicator that tree estimators exploit for top-level splits. Memory attributes are only moderately associated with GPI (\texttt{bus\_width} and \texttt{ram}, $\rho = 0.48$; \texttt{memory\_clock}, $\rho = 0.33$). Several predictors are nearly redundant: \texttt{rt\_cores} and \texttt{sm\_count} are rank-identical ($\rho = 1.00$, consistent with one RT core per SM, Fig.~\ref{fig:arch}), and \texttt{cores} correlates at $\rho = 0.97$ with \texttt{fp32\_performance}.
+
+The feature--target plots (Fig.~\ref{fig:hexbin}) show why linear models are a poor fit. On log axes, GPI barely moves across the lower decades of \texttt{fp32\_performance} and \texttt{cores} and then climbs steeply over the top one to two decades, whereas \texttt{sm\_count} and \texttt{rt\_cores} are close to linear. \texttt{tensor\_cores} traces two separate branches, so its count alone does not determine GPI, and \texttt{fp16\_performance} has a distinct low-valued branch. These regime changes are what recursive partitioning handles naturally.
+
+\begin{figure*}[t!]
+    \centering
+    \includegraphics[width=0.74\textwidth]{eda_feature_vs_target.png}
+    \caption{Each specification against \texttt{gpi\_value}, ordered by $|\rho|$ (Spearman correlation in each panel title). Darker hexagons hold more GPUs (log-scaled counts); log $x$-axes where marked.}
+    \label{fig:hexbin}
+\end{figure*}
+
+\vspace{0.6em}
+\noindent\textbf{6. DUPLICATE SPECIFICATIONS \& A LEAKY BASELINE}
+
+\noindent\textit{The Anatomy of Validation Leakage:} GPU silicon vendors design a single reference die (e.g., an NVIDIA AD104 chip) dictating core counts, memory bus width, and clock profiles, and distribute that reference layout to dozens of third-party board partners (ASUS, MSI, Gigabyte, EVGA). These partner SKUs share identical underlying hardware specifications and, almost always, identical GPI scores, differing only in cooler shrouds or retail part numbers. The data bear this out (Fig.~\ref{fig:dups}, Table~\ref{tab:dups}): the 10,000 training rows contain only \textbf{3,313} unique specifications, about 3.0 rows each, and 1,335 of them appear more than once. Of those duplicated specifications, 1,304 (97.7\%) carry an identical \texttt{gpi\_value}, and the largest GPI spread inside any single specification is 0.980. The test set shares this structure: 2,143 of its 2,709 rows (79\%) carry a specification already present in training.
+
+\begin{figure*}[t!]
+    \centering
+    \includegraphics[width=0.96\textwidth]{res_duplicate_specs.png}
+    \caption{Duplicate-spec structure. Left: rows per unique specification (log scale), with a long right tail. Center: among specifications with more than one row, the target is almost always identical. Right: test rows by training coverage; 79\% have an exact twin in training.}
+    \label{fig:dups}
+\end{figure*}
+
+\begin{table}[h!]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{|l|c|}
+\hline
+\textbf{Quantity} & \textbf{Value} \\
+\hline
+Training rows & 10,000 \\
+Unique specifications (MD5 of 15 columns) & 3,313 \\
+Specifications with $>1$ row & 1,335 (40.3\%) \\
+\quad \ldots of which identical \texttt{gpi\_value} & 1,304 (97.7\%) \\
+Test rows & 2,709 \\
+\quad Spec seen in training (lookup) & 2,143 (79.1\%) \\
+\quad Spec unseen (XGBoost) & 566 (20.9\%) \\
+\hline
+\end{tabular}
+\caption{Duplicate-Specification Structure and Test Coverage}
+\label{tab:dups}
+\end{table}
+
+\noindent\textit{A Random-Split Baseline Overstates Accuracy:} Under a naive random $80/20$ row split, identical hardware profiles leak across both train and test partitions, allowing models to memorize lookup values rather than generalize to unseen silicon. We confirmed this with XGBoost in its final configuration: 78.7\% of randomly held-out rows have a twin in the training rows, and on those rows the model's MAE is only \textbf{0.0401}, versus \textbf{0.1087} on rows whose specification is genuinely new, a $2.7\times$ gap (Table~\ref{tab:lookup}). The Random Forest shows the same pattern (0.0279 vs.\ 0.1333). The pooled random-split XGBoost MAE of 0.0547 is therefore dominated by memorized duplicates and says little about generalization to new silicon, which motivates the spec-aware framework below.
+
+\vspace{0.6em}
+\noindent\textbf{7. SPEC-AWARE PARTITIONING \& HYBRID MODELING}
+
+To eliminate leakage, we implement a Spec-Aware Partitioning and Hybrid Modeling Framework:
+\begin{enumerate}\setlength{\itemsep}{3pt}\setlength{\parskip}{1pt}
+    \item \textbf{Unique Signature Hashing:} All 15 physical specification columns in \texttt{SPEC\_COLUMNS} are concatenated (missing values compare equal to missing values) and hashed into deterministic MD5 signatures to uniquely identify each underlying reference hardware layout.
+    \item \textbf{Deduplicated Training:} Rows are collapsed to one per signature with the target set to the mean over its rows, so each specification counts once and popular boards do not dominate the loss.
+    \item \textbf{Leak-Free Grouped Validation:} Specifications, not rows, are assigned to 5 cross-validation folds (\texttt{GroupKFold}), so every validation specification is absent from that fold's training data (about 660 held-out specifications per fold). Early stopping (patience 100, at most 3,000 rounds) uses the validation fold, and each unique specification receives exactly one out-of-fold prediction.
+    \item \textbf{Hybrid Lookup Logic (\texttt{SpecAwareModel}):} At inference time, if a query's MD5 signature matches a known training profile, the regressor returns the mean empirical target for that profile (rows sharing a specification agree to about 0.003 on average); for novel unseen silicon layouts, it falls back to a tuned XGBoost estimator. The Random Forest variant (\texttt{SpecAwareRF}) reuses the same lookup, deduplication and prediction path and differs only in the learner.
+\end{enumerate}
+
+\noindent\textit{Model configuration:} the target is transformed with $\log(1+y)$ and predictions are inverted with $\exp(\cdot)-1$ and clipped at zero. The five engineered features of Section~4 are added to the 15 raw specifications. XGBoost uses a learning rate of 0.08 and a maximum depth of 3, with row and column subsampling of 0.8, $\lambda = 1$ and histogram tree construction; shallow trees generalized best to unseen specifications in the grouped cross-validation. The mean early-stopping round across folds is about 2,835, and the final model, fit on all unique specifications, uses 10\% more rounds (3,118) because it sees 25\% more data than a fold. The Random Forest uses 300 trees with otherwise default settings and median imputation fit on each training set; its hyperparameters were not searched, whereas XGBoost's depth and learning rate were tuned against the same cross-validation, so the comparison favors XGBoost somewhat. Both models use the same five folds (identical shuffle seed), so every fold validates on exactly the same specifications.
+
+\vspace{0.6em}
+\noindent\textbf{8. MODELING PERFORMANCE}
+
+\noindent\textit{A. Spec-Grouped Cross-Validation:} Under the strict leak-free environment, XGBoost achieves an out-of-fold \textbf{RMSE of 0.3538 (MSE 0.1252) and $R^2$ of 0.9960} on specifications it never saw (Table~\ref{tab:cv}, Fig.~\ref{fig:oof}). Weighting each specification by its duplicate count, as in the test set, lowers the RMSE to 0.2508 ($R^2 = 0.9984$). The predictions hug the diagonal across the full GPI range and the residuals are centered (mean $-0.012$, std 0.354). Because the hyperparameters were picked from a small search against this same cross-validation, these figures are slightly optimistic.
+
+\begin{table}[h!]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.2}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|l|l|c|c|c|c|}
+\hline
+\textbf{Weighting} & \textbf{Model} & \textbf{RMSE} & \textbf{MSE} & \textbf{MAE} & \textbf{$R^2$} \\
+\hline
+Per unique spec & XGBoost & \textbf{0.3538} & \textbf{0.1252} & \textbf{0.0944} & \textbf{0.9960} \\
+Per unique spec & Random forest & 0.5638 & 0.3179 & 0.1292 & 0.9899 \\
+Per original row & XGBoost & \textbf{0.2508} & \textbf{0.0629} & \textbf{0.0906} & \textbf{0.9984} \\
+Per original row & Random forest & 0.3680 & 0.1354 & 0.1031 & 0.9966 \\
+\hline
+\end{tabular}
+\caption{Spec-grouped 5-fold cross-validation on identical folds. Validation specifications are never seen in training. MSE is the square of RMSE.}
+\label{tab:cv}
+\end{table}
+
+\begin{figure*}[t!]
+    \centering
+    \includegraphics[width=0.96\textwidth]{res_oof_predictions.png}
+    \caption{XGBoost out-of-fold performance on 3,313 unique specifications. Left: predicted vs.\ actual GPI (hexbin density, log color scale; red line is perfect prediction). Center: residuals, clipped at the 99th percentile of $|$error$|$. Right: residual vs.\ actual GPI; the spread widens at high GPI.}
+    \label{fig:oof}
+\end{figure*}
+
+\noindent\textit{B. Random Forest vs.\ XGBoost:} On the same folds and features, the Random Forest trails XGBoost on every metric (Table~\ref{tab:cv}, Fig.~\ref{fig:compare}): its per-specification MSE is $2.5\times$ larger (0.318 vs.\ 0.125) and its RMSE 0.564 vs.\ 0.354. The gap is not a few outliers: XGBoost has the smaller absolute error on only 50.1\% of specifications, so the two are tied on the typical specification (median absolute error 0.032 for XGBoost, 0.029 for the Random Forest) and XGBoost wins in the tail. Mean absolute error grows with GPI for both models, but at the top octile (GPI above 10.4) it is 0.356 for XGBoost against 0.535 for the Random Forest, and the forest's worst miss is larger (19.6 GPI units on the 42.44 specification, versus 13.0 for XGBoost) and adds a large over-prediction of 13.9 on an 18,176-core, 2 GB specification. XGBoost's RMSE excluding its two worst specifications is 0.225 against 0.378 for the forest. Some of this gap reflects the untuned forest and its median imputation of structural nulls rather than the algorithm alone.
+
+\begin{figure*}[t!]
+    \centering
+    \includegraphics[width=0.96\textwidth]{res_model_comparison.png}
+    \caption{XGBoost vs.\ Random Forest out-of-fold predictions on identical folds. Left and center: predicted vs.\ actual GPI. Right: mean absolute error by octile of actual GPI.}
+    \label{fig:compare}
+\end{figure*}
+
+\noindent\textit{C. Where the Model Is Weakest:} The XGBoost RMSE is $3.7\times$ its MAE (0.0944), so a few large misses dominate (Fig.~\ref{fig:errors}). The two largest errors are single-row, wide-bus, high-capacity specifications (4,096-bit/96 GB and 8,192-bit/48 GB) that the model under-predicts by 13.0 and 8.8 GPI units; the first has the highest GPI in the training data (42.44), so when it is held out no remaining specification reaches its level and a tree ensemble has nothing to extrapolate from. Those two specifications alone contribute about 60\% of the total squared error. Error also grows with the target level, from a mean absolute error of roughly 0.02 in the lowest octile of GPI to about 0.36 in the highest, consistent with training in $\log(1+y)$ space, where errors are roughly relative. Missingness by itself is not the driver: the sparsest records (six or more of the 15 fields missing, 2,162 specifications) have the lowest errors, about 0.04--0.05. The larger errors occur for records with one to five missing fields (including very small bins, $n = 4$ and $n = 24$), which likely hold the higher-GPI, more complete records.
+
+\begin{figure*}[t!]
+    \centering
+    \includegraphics[width=0.80\textwidth]{res_error_breakdown.png}
+    \caption{Mean absolute out-of-fold error by octile of actual GPI (left) and by the number of missing specification fields (right; bin sizes annotated).}
+    \label{fig:errors}
+\end{figure*}
+
+\noindent\textit{D. Training Dynamics:} On one validation fold (Fig.~\ref{fig:curve}), the held-out RMSE of $\log(1+\text{GPI})$ falls quickly (0.032 by round 500, 0.029 by 1,000), flattens near 0.027 and does not turn upward, while the training RMSE keeps declining to about 0.006. The large train--validation gap shows the model fits seen specifications much more tightly than new ones, but the flat validation curve means additional rounds cost little accuracy.
+
+\begin{figure}[tb!]
+    \centering
+    \includegraphics[width=\columnwidth]{res_training_curve.png}
+    \caption{Training curve for one cross-validation fold (fold 1 of 5). Dashed line: mean early-stopping round across folds (about 2,835); the final model uses 10\% more (3,118).}
+    \label{fig:curve}
+\end{figure}
+
+\noindent\textit{E. Exact Lookup vs.\ Model:} Because 79\% of test rows have a seen specification, answering them by lookup matters (Table~\ref{tab:lookup}, Fig.~\ref{fig:lookup}). On a random row split with 78.7\% specification overlap (like the real test set), lookup lowers the XGBoost MAE on seen specifications from 0.0401 to 0.0016, a $25\times$ reduction, leaves unseen specifications untouched (0.1087), and cuts the overall MAE from 0.0547 to 0.0245. The Random Forest memorizes seen specifications better than XGBoost without lookup (0.0279 vs.\ 0.0401), but with lookup both reach 0.0016 on seen rows, so the choice of learner matters only on unseen specifications, where XGBoost is clearly better (0.1087 vs.\ 0.1333) and the overall MAE with lookup is 0.0245 vs.\ 0.0297. The grouped cross-validation of Table~\ref{tab:cv} corresponds to the unseen-specification case only (XGBoost MAE 0.0906--0.0944), whereas the random split, whose unseen-specification MAE of 0.1087 is in the same range, is the closer proxy for the real test mix.
+
+\begin{table}[h!]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.2}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+ & \multicolumn{2}{c|}{\textbf{XGBoost}} & \multicolumn{2}{c|}{\textbf{Random forest}} \\
+\textbf{Held-out MAE} & only & + lookup & only & + lookup \\
+\hline
+Seen specs (78.7\% of rows) & 0.0401 & 0.0016 & 0.0279 & 0.0016 \\
+Unseen specs (21.3\%) & 0.1087 & 0.1087 & 0.1333 & 0.1333 \\
+All rows & 0.0547 & 0.0245 & 0.0504 & 0.0297 \\
+\hline
+\end{tabular}
+\caption{Effect of exact lookup on a random 80/20 row split, for both models.}
+\label{tab:lookup}
+\end{table}
+
+\begin{figure}[tb!]
+    \centering
+    \includegraphics[width=\columnwidth]{res_lookup_compare.png}
+    \caption{Held-out MAE on the random row split, by specification type, for each model with and without exact lookup.}
+    \label{fig:lookup}
+\end{figure}
+
+\noindent\textit{F. Test-Set Predictions:} The test set has no labels, so we examine the shape of the predictions (Fig.~\ref{fig:testpred}) rather than accuracy. XGBoost predictions follow the training target closely (mean 7.005 vs.\ 6.955, median 4.89 vs.\ 4.80, standard deviation 6.54 vs.\ 6.34), and the Random Forest's are nearly identical (mean 6.997). The 566 rows routed through the learner are concentrated at low GPI (XGBoost: mean 4.12, median 2.51), which is where the model's absolute errors are smallest (Fig.~\ref{fig:errors}). On those unseen rows the two models agree closely (correlation 0.998, mean absolute difference 0.107 GPI), with the largest disagreements at high GPI; seen rows are identical by construction.
+
+\begin{figure*}[t!]
+    \centering
+    \includegraphics[width=0.96\textwidth]{res_test_predictions.png}
+    \caption{Left: density of the training target and of the XGBoost and Random Forest test predictions. Center: XGBoost test predictions split by source (exact lookup for seen specifications, XGBoost for unseen). Right: XGBoost vs.\ Random Forest predictions on the 566 unseen test specifications.}
+    \label{fig:testpred}
+\end{figure*}
+
+\vspace{0.6em}
+\noindent\textbf{9. PHYSICAL \& ARCHITECTURAL DRIVERS OF GPI}
+
+Analyzing the split gain of the final model clarifies which hardware subsystems physically govern real-world GPU throughput (Fig.~\ref{fig:importance}; shares are normalized to sum to 1). Rather than treating features as abstract numbers, the model's feature rankings align directly with modern computer architecture principles:
+
+\begin{figure}[tb!]
+    \centering
+    \includegraphics[width=\columnwidth]{res_feature_importance.png}
+    \caption{Top 15 XGBoost features of the final model by share of total split gain (red = engineered). Compute-throughput features dominate, and the two engineered products rank second and fifth.}
+    \label{fig:importance}
+\end{figure}
+
+\begin{itemize}\setlength{\itemsep}{3pt}\setlength{\parskip}{1pt}
+    \item \textbf{Floating-Point and Core Throughput:} About 87\% of total gain comes from \texttt{fp32\_performance} (39.1\%), the engineered core--clock product (25.9\%), \texttt{cores} (9.6\%), \texttt{fp16\_performance} (7.4\%) and \texttt{fp64\_performance} (4.9\%). In real-world rendering and scientific computing, shader execution units spend most cycles executing fused multiply-add (FMA) floating-point instructions. Because FP32 throughput physically encapsulates both raw core count and sustained boost clock speed, it is the single clearest indicator of total compute ceiling. Half-precision throughput contributes only 7.4\% once FP32 and the core--clock product are available, which suggests it is largely redundant with them ($\rho = 0.91$ with \texttt{fp32\_performance}).
+    \item \textbf{Parallel Execution Width (\texttt{cores}, \texttt{sm\_count}, \texttt{rt\_cores}):} GPUs achieve speed through massive data parallelism rather than single-thread latency reduction, and \texttt{cores} carries most of that signal. \texttt{sm\_count} (0.7\%), \texttt{rt\_cores} (1.5\%) and \texttt{cores\_per\_sm} (0.1\%) add little because they are nearly redundant with \texttt{cores} ($\rho = 0.93$ for \texttt{sm\_count}) and are missing on 40--58\% of rows. Gain is split among correlated features, so a small share does not mean a feature is physically irrelevant.
+    \item \textbf{Engineered Products Beat Their Factors:} The memory-bandwidth product (5.3\%) outweighs its factors \texttt{bus\_width} (0.8\%) and \texttt{memory\_clock} (0.05\%), and the core--clock product (25.9\%) is used far more than \texttt{boost\_clock} (0.08\%). Together the two engineered products carry about 31\% of gain (all five engineered features, 31.4\%), which supports the physics-informed design: trees struggle to build such multiplicative interactions on their own.
+    \item \textbf{VRAM Capacity (\texttt{ram}) Matters Less Than Throughput:} \texttt{ram} receives 4.2\% of gain, similar to the bandwidth product. Physically, memory \textit{capacity} only determines whether a dataset or texture pool fits on the card without spilling over the slow PCIe bus; once data fits in VRAM, execution speed is dictated by memory \textit{bandwidth} and shader compute speed. Part of the \texttt{ram} signal probably reflects era rather than capacity, since the cluster of values near $10^3$ sits almost entirely on low-GPI cards (Fig.~\ref{fig:hexbin}).
+    \item \textbf{Random Forest Importance Is More Concentrated:} The forest's impurity importance (Fig.~\ref{fig:impcompare}) puts 76.7\% on \texttt{fp32\_performance}, followed by the bandwidth product (10.9\%), \texttt{fp16\_performance} (5.6\%) and \texttt{ram} (3.6\%). It gives the core--clock product only 0.4\% (XGBoost: 25.9\%) and \texttt{cores} 1.9\% (XGBoost: 9.6\%), because once \texttt{fp32\_performance}, itself essentially cores $\times$ clock ($\rho = 0.97$ with \texttt{cores}), is available, the forest uses it for nearly every split. The two models therefore agree on the physical story---FP32 throughput first, then memory bandwidth and capacity---but split credit among correlated compute features differently. Impurity and gain importances are not directly comparable and both are biased toward high-cardinality, correlated features, so we read only the ordering.
+\end{itemize}
+
+\begin{figure}[tb!]
+    \centering
+    \includegraphics[width=\columnwidth]{res_importance_compare.png}
+    \caption{Top 12 features by mean importance: XGBoost gain vs.\ Random Forest impurity importance, each normalized to sum to 1.}
+    \label{fig:impcompare}
+\end{figure}
+
+
+\noindent\textbf{10. KEY PROJECT CONCLUSIONS \& FUTURE WORK}
+
+\begin{enumerate}\setlength{\itemsep}{3pt}\setlength{\parskip}{1pt}
+    \item \textbf{Microarchitecture Stratification:} Subsetting legacy vs.\ tensor architectures verified that Tensor-equipped GPUs achieve a $3.1\times$ higher mean GPI (12.24 vs.\ 3.95), and GPI is strongly non-linear in the compute-throughput features that separate them.
+    \item \textbf{Resilience to Structural Nulls:} Decision-tree ensembles natively route missing architectural columns (\texttt{rt\_cores}, \texttt{tensor\_cores}) via optimal split directions without introducing imputation bias, even though some fields are missing on more than 60\% of records.
+    \item \textbf{Leak-Free Evaluation Rigor:} The 10,000 training rows hold only 3,313 unique specifications. Grouping folds by MD5 specification signature removes train/test memorization and yields an XGBoost out-of-fold RMSE of 0.354 (MSE 0.125, $R^2 = 0.996$) per unique specification, and 0.251 ($R^2 = 0.998$) weighted by duplicate count. Exact lookup then answers 79\% of test rows directly and more than halves the overall MAE relative to the model alone on a random split (0.0547 to 0.0245).
+    \item \textbf{XGBoost Beats a Random Forest on New Silicon:} Under identical folds, features and lookup, XGBoost's out-of-fold MSE (0.125) is $2.5\times$ lower than the Random Forest's (0.318), driven by the high-GPI tail; on typical specifications the two are tied. With lookup the learners are identical on seen specifications, so the difference appears only on the 21\% of test rows with unseen specifications, where the two models still agree closely (correlation 0.998).
+    \item \textbf{Error Is Concentrated:} Two extreme, single-row, wide-bus specifications account for about 60\% of XGBoost's squared error, so typical errors (MAE about 0.09) are far smaller than the RMSE suggests.
+\end{enumerate}
+
+\noindent\textit{Limitations:} XGBoost's hyperparameters were tuned against the same grouped cross-validation used for reporting, so its errors are mildly optimistic, while the Random Forest was left near its defaults, so the comparison favors XGBoost. Tree ensembles also cannot predict above the largest target seen in training.
+
+\noindent\textit{Future Work:} Subsequent extensions will evaluate hybrid tabular neural networks with entity embeddings for GPU microarchitecture families, physics-informed thermal throttling indicators (power-to-die-area density), and automated Bayesian hyperparameter tuning via Optuna inside a nested cross-validation, which would give an unbiased error estimate.
+\vspace{0.6em}
+\\
+\noindent\textbf{11. REFERENCES}
+\footnotesize
+\begin{enumerate}\setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
+    \item A. Bakhoda et al., ``Analyzing CUDA workloads using a detailed GPU simulator,'' in \textit{Proc. IEEE Int. Symp. Performance Analysis of Systems and Software (ISPASS)}, 2009, pp. 163--174.
+    \item S. Williams, A. Waterman, and D. Patterson, ``Roofline: An insightful visual performance model for multicore architectures,'' \textit{Commun. ACM}, vol. 52, no. 4, pp. 65--76, Apr. 2009.
+    \item S. Hong and H. Kim, ``An analytical model for a GPU architecture with memory-level and thread-level parallelism awareness,'' in \textit{Proc. 36th Annu. Int. Symp. Computer Architecture (ISCA)}, 2009, pp. 152--163.
+\end{enumerate}
+\normalsize
+\end{document}
