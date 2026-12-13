@@ -12,7 +12,6 @@ import pandas as pd
 
 import gpu_model as g
 
-# Chosen by spec-grouped CV (see README). Shallow trees generalize best to unseen specs.
 PARAMS = dict(learning_rate=0.08, max_depth=3)
 OUT_DIR = Path(__file__).resolve().parent / "outputs"
 
@@ -33,7 +32,6 @@ def main() -> None:
         print("Spec-grouped 5-fold CV (validation specs never seen in training):")
         print(f"  per unique spec: {cv['spec']}")
         print(f"  per original row: {cv['row']}")
-        # Final model trains on all specs (1.25x the data of a CV fold), so give it a bit more rounds.
         rounds = int(cv["best_rounds"] * 1.1)
         print(f"  rounds: {cv['best_rounds']} (CV mean) -> {rounds} for the final fit")
 
